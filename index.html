@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>EVE MP3 separar</title>
+<style>
+:root{--fundo:#e9dfc3;--tx:#221f1a;--c:#665d4c;--az:#17717a;--sobre:#fbf4e2;--l:#b3a68a;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--fundo:#14272b;--tx:#efe4cc;--c:#a3aea6;--az:#d9b25f;--sobre:#14272b;--l:#3c5557;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fundo);color:var(--tx);font:17px/1.45 Palatino,Georgia,serif;padding:calc(20px + env(safe-area-inset-top)) 18px calc(30px + env(safe-area-inset-bottom))}
+main{max-width:460px;margin:auto}
+h1{font-weight:400;letter-spacing:.14em;font-size:25px;color:var(--az)}
+section{border-top:1px solid var(--l);padding:16px 0}
+p{margin:0 0 10px;color:var(--c)}a{color:var(--az)}
+input[type=file]{width:100%;font:inherit;min-height:44px}
+button{width:100%;min-height:52px;border:0;background:var(--az);color:var(--sobre);font:inherit;margin-top:10px}
+button:disabled{opacity:.45}
+progress{width:100%;accent-color:var(--az)}
+audio{width:100%;margin:6px 0}
+label{display:flex;gap:8px;align-items:center;min-height:44px}
+</style>
+<main>
+<h1>EVE MP3</h1>
+<section id="s1">
+<p>Só na primeira vez: <a href="https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR-MDX-NET-Voc_FT.onnx">baixe o modelo (64 MB)</a> e depois escolha o arquivo aqui.</p>
+<input type="file" id="mod" aria-label="modelo .onnx">
+<p id="tem"></p>
+</section>
+<section>
+<p>Música (MP3, M4A ou WAV, até 8 minutos)</p>
+<input type="file" id="mus" accept="audio/*,video/mp4" aria-label="música">
+<label><input type="checkbox" id="cpu"> usar só o processador (se der erro)</label>
+<button id="go" disabled>separar</button>
+</section>
+<section>
+<progress id="bar" value="0" max="1" hidden></progress>
+<p id="st" role="status"></p>
+<div id="res"></div>
+</section>
+</main>
+<script>
+const $=i=>document.getElementById(i),diz=t=>$('st').textContent=t;
+const CHAVE='modelo-voc-ft';let modelo=null,w=null,trava=null,links=[];
+const pronto=()=>$('go').disabled=!(modelo&&$('mus').files[0])||!!w;
+async function guardado(){try{const r=await(await caches.open('eve')).match(CHAVE);if(r){modelo=await r.blob();$('tem').textContent='Modelo já guardado neste iPhone.'}}catch(e){}pronto()}
+$('mod').onchange=async()=>{const f=$('mod').files[0];if(!f)return;
+ if(f.size<6e7||f.size>7e7){$('tem').textContent='Esse não parece o modelo certo (ele tem uns 64 MB).';return}
+ modelo=f;$('tem').textContent='Modelo pronto.';pronto();
+ try{await(await caches.open('eve')).put(CHAVE,new Response(f))}catch(e){$('tem').textContent='Modelo pronto, mas não consegui guardar pra próxima vez.'}};
+$('mus').onchange=pronto;
+function acabar(){w?.terminate();w=null;trava?.release().catch(()=>{});trava=null;$('bar').hidden=true;pronto()}
+$('go').onclick=async()=>{
+ const f=$('mus').files[0],nome=f.name.replace(/\.[^.]+$/,'');
+ $('res').textContent='';links.forEach(URL.revokeObjectURL);links=[];$('go').disabled=true;diz('Lendo a música...');
+ try{
+  const ctx=new OfflineAudioContext(2,1,44100),a=await ctx.decodeAudioData(await f.arrayBuffer());
+  if(a.duration>8*60){diz('Essa música passa de 8 minutos.');return pronto()}
+  const mix=[a.getChannelData(0).slice(),a.getChannelData(a.numberOfChannels>1?1:0).slice()];
+  try{trava=await navigator.wakeLock.request('screen')}catch(e){}
+  const bytes=await modelo.arrayBuffer();
+  w=new Worker('worker.js');
+  w.onerror=()=>{diz('Não consegui carregar o motor. Confira a internet.');acabar()};
+  w.onmessage=({data:d})=>{
+   if(d.erro){diz('Deu erro: '+d.erro);return acabar()}
+   if(d.msg){diz(d.msg);$('bar').hidden=false;if(d.p!=null)$('bar').value=d.p;return}
+   for(const q of ['acapella','instrumental']){
+    const u=URL.createObjectURL(d[q]);links.push(u);
+    const t=document.createElement('p'),au=document.createElement('audio'),l=document.createElement('a');
+    au.controls=true;au.src=u;l.href=u;l.download=`${nome} - ${q}.wav`;l.textContent='salvar '+q;t.append(au,l);$('res').append(t)}
+   diz('Pronto.');acabar()};
+  w.postMessage({modelo:bytes,mix,semGPU:$('cpu').checked},[bytes,mix[0].buffer,mix[1].buffer]);
+ }catch(e){diz('Não consegui ler esse arquivo.');acabar()}
+};
+guardado();
+</script>
+</html>
